@@ -1,79 +1,32 @@
-# bridging-vector-bool-libcxx
+# A C++ TurboModule method returning `std::vector<bool>` does not compile with libc++
 
-![Build](https://github.com/YevheniiKotyrlo/bridging-vector-bool-libcxx/workflows/Pre%20Merge%20Checks/badge.svg)
+`array_detail::BridgingDynamic<T>::toJs` in `packages/react-native/ReactCommon/react/bridging/Array.h` walks the container with `for (const auto &item : list)` and hands each `item` to `bridging::toJs`. With libc++, a `std::vector<bool>`'s elements are `std::__bit_const_reference<std::vector<bool>>` proxies, which no `Bridging` specialization takes, so a C++ TurboModule method returning `std::vector<bool>` fails to compile with `no matching function for call to 'toJs'`. With libstdc++ the same code compiles.
 
-This is your new React Native Reproducer project.
+`repro.cpp` is a C++ TurboModule with three methods, each called through the invoker codegen writes for a C++ TurboModule spec, `bridging::callFromJs<jsi::Array>(rt, &T::method, jsInvoker, instance)`:
 
-# Reproducer TODO list
+| Case | Method returns | Spec return |
+| --- | --- | --- |
+| numbers | `std::vector<double>` | `readonly number[]` |
+| flags | `std::vector<bool>` | `readonly boolean[]` |
+| nullable-flags | `std::optional<std::vector<bool>>` | `readonly boolean[] \| null` |
 
-- [x] 1. Create a new reproducer project.
-- [ ] 2. Git clone your repository locally.
-- [ ] 3. Edit the project to reproduce the failure you're seeing.
-- [ ] 4. Push your changes, so that Github Actions can run the CI.
-- [ ] 5. Make sure the repository is public and share the link with the issue you reported.
+`repro.sh` takes `react/bridging` and `jsi` from react-native's `main` and compiles each case with `clang++ -std=c++20 -fsyntax-only`, with `-stdlib=libc++` and with `-stdlib=libstdc++`. It exits 1 while a `std::vector<bool>` case fails with libc++ for want of a `bridging::toJs`, 0 once every case compiles, and 2 when a step fails.
 
-# How to use this Reproducer
+## Run
 
-This project has been created with `npx @react-native-community/cli init` and is a vanilla React Native app.
+In Docker, from this folder, on Linux, macOS or Git Bash on Windows:
 
-> [!IMPORTANT]  
-> Make sure you have completed the [React Native - Environment Setup](https://reactnative.dev/docs/set-up-your-environment) so that you have a working environment locally.
-
-## Step 1: Start the Metro Server
-
-First, you will need to start **Metro**, the JavaScript _bundler_ that ships _with_ React Native.
-
-To start Metro, run the following command from the _root_ of your React Native project:
-
-```bash
-# using npm
-npm start
-
-# OR using Yarn
-yarn start
+```sh
+bash run-in-docker.sh
 ```
 
-## Step 2: Start your Application
+It runs `repro.sh` in a fresh `ubuntu:24.04` container with `clang git libc++-dev libc++abi-dev` from apt, and exits with its exit code.
 
-Let Metro Bundler run in its _own_ terminal. Open a _new_ terminal from the _root_ of your React Native project. Run the following command to start your _Android_ or _iOS_ app:
+On Ubuntu 24.04:
 
-### For Android
-
-```bash
-# using npm
-npm run android
-
-# OR using Yarn
-yarn android
+```sh
+apt-get install clang git libc++-dev libc++abi-dev
+bash repro.sh
 ```
 
-### For iOS
-
-First, make sure you install dependencies with:
-
-```bash
-cd ios && bundle install && bundle exec pod install
-```
-
-Then you can run the iOS app with:
-
-```bash
-# using npm
-npm run ios
-
-# OR using Yarn
-yarn ios
-```
-
-If everything is set up _correctly_, you should see your new app running in your _Android Emulator_ or _iOS Simulator_ shortly provided you have set up your emulator/simulator correctly.
-
-This is one way to run your app — you can also run it directly from within Android Studio and Xcode respectively.
-
-## Step 3: Modifying your App
-
-Now that you have successfully run the app, let's modify it.
-
-1. Open `App.tsx` in your text editor of choice and edit some lines.
-2. For **Android**: Press the <kbd>R</kbd> key twice or select **"Reload"** from the **Developer Menu** (<kbd>Ctrl</kbd> + <kbd>M</kbd> (on Window and Linux) or <kbd>Cmd ⌘</kbd> + <kbd>M</kbd> (on macOS)) to see your changes!
-
-   For **iOS**: Hit <kbd>Cmd ⌘</kbd> + <kbd>R</kbd> in your iOS Simulator to reload the app and see your changes!
+`REACT_NATIVE_DIR=<checkout> bash repro.sh` compiles against a local react-native checkout instead of `main`, and `CXX=<compiler>` names another clang.
